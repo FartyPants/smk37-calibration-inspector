@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SMK-37 Calibration Inspector (USRTRIM 0xC1000)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <div class="drop-box">Drop 1 MiB <code>m-flasher</code> backup or 4 KiB <code>USRTRIM</code> <code>.bin</code></div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-title">
+        <h1>SMK-37 Calibration Inspector</h1>
+        <span id="source-badge" class="badge badge-demo">Simulated Unit</span>
+      </div>
+      <p class="brand-sub">
+        <code>USRTRIM</code> @ <code>0xC1000–0xC122B</code> · 16 Pads · 37 Keys · Pedal · Read-only (<code>0x11 / 0x12 / 0x23 / 0x24</code>)
+      </p>
+    </div>
+
+    <div class="toolbar">
+      <div class="tool-group">
+        <button id="btn-connect" class="btn btn-primary" type="button">Connect SMK-37</button>
+        <select id="port-select" class="select" aria-label="MIDI port" hidden></select>
+        <label class="check-inline" title="Show all system MIDI ports instead of filtering to M-VAVE / open firmware names">
+          <input id="chk-all-ports" type="checkbox" />
+          <span>All ports</span>
+        </label>
+        <button id="btn-reread" class="btn" type="button" disabled>Re-read</button>
+      </div>
+
+      <div class="tool-group">
+        <button id="btn-open-file" class="btn" type="button">Open .bin</button>
+        <input id="file-input" type="file" accept=".bin,.img,.dump" hidden />
+        <button id="btn-load-sim" class="btn btn-quiet" type="button">Simulated Unit</button>
+        <button id="btn-load-defaults" class="btn btn-quiet" type="button">Stock Defaults</button>
+      </div>
+
+      <div class="tool-group">
+        <button id="btn-export-bin" class="btn btn-quiet" type="button">Save .bin</button>
+        <button id="btn-export-json" class="btn btn-quiet" type="button">JSON</button>
+        <button id="btn-export-csv" class="btn btn-quiet" type="button">CSV</button>
+        <button id="btn-export-h" class="btn btn-quiet" type="button">C Header</button>
+      </div>
+    </div>
+  </header>
+
+  <section id="status-bar" class="status-bar">
+    <div class="status-main">
+      <span id="status-dot" class="dot dot-info"></span>
+      <span id="status-text">Showing simulated SMK-37 unit calibration. Connect your SMK-37 via Web MIDI or drop a .bin flash backup.</span>
+    </div>
+    <div id="progress-wrap" class="progress-wrap" hidden>
+      <progress id="progress-bar" max="4096" value="0"></progress>
+      <span id="progress-label">0%</span>
+    </div>
+  </section>
+
+  <aside id="help-banner" class="help-banner" hidden></aside>
+
+  <section class="kpi-strip" id="kpi-strip"></section>
+
+  <nav class="tabs" role="tablist" aria-label="Calibration views">
+    <button class="tab active" data-tab="overview" role="tab" aria-selected="true">Overview &amp; Outliers</button>
+    <button class="tab" data-tab="pads" role="tab" aria-selected="false">16 Pads</button>
+    <button class="tab" data-tab="keys" role="tab" aria-selected="false">37 Keys</button>
+    <button class="tab" data-tab="pedal" role="tab" aria-selected="false">Pedal</button>
+    <button class="tab" data-tab="raw" role="tab" aria-selected="false">Raw 0xC1000 Inspector</button>
+  </nav>
+
+  <main class="workspace">
+    <!-- OVERVIEW -->
+    <section id="panel-overview" class="tab-panel active">
+      <div class="overview-charts">
+        <article class="card">
+          <div class="card-head">
+            <h2>All 16 Pads Overlaid</h2>
+            <span class="muted">vs stock {50, 550, 720, 850, 950}</span>
+          </div>
+          <div id="ov-pads-chart" class="chart-host"></div>
+        </article>
+        <article class="card">
+          <div class="card-head">
+            <h2>All 37 Keys Overlaid</h2>
+            <span class="muted">vs stock {5, 640, 800, 920, 980}</span>
+          </div>
+          <div id="ov-keys-chart" class="chart-host"></div>
+        </article>
+        <article class="card">
+          <div class="card-head">
+            <h2>Pedal Curve</h2>
+            <span class="muted">vs stock {20, 850, 920, 980, 1010}</span>
+          </div>
+          <div id="ov-pedal-chart" class="chart-host"></div>
+        </article>
+      </div>
+
+      <div class="two-col">
+        <article class="card">
+          <div class="card-head">
+            <h2>Detected Outliers &amp; Anomalies</h2>
+            <span id="outlier-subtitle" class="muted"></span>
+          </div>
+          <div id="outliers-table-wrap" class="table-wrap"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Anchor Spread Across Unit (P0–P4)</h2>
+            <span class="muted">10-bit ADC / frame thresholds</span>
+          </div>
+          <div id="spread-table-wrap" class="table-wrap"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 16 PADS -->
+    <section id="panel-pads" class="tab-panel" hidden>
+      <article class="card">
+        <div class="card-head">
+          <h2>Physical 2×8 Pad Matrix</h2>
+          <span class="muted">Click a pad to inspect · Shift+Click to pin/overlay multiple pads</span>
+        </div>
+        <div id="pad-matrix" class="pad-matrix"></div>
+      </article>
+
+      <div class="detail-split">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 id="pad-detail-title">Pad 1</h2>
+              <div id="pad-detail-sub" class="muted"></div>
+            </div>
+            <div class="chart-controls">
+              <label class="check-inline"><input id="pad-show-default" type="checkbox" checked /><span>Stock default</span></label>
+              <label class="check-inline"><input id="pad-show-peers" type="checkbox" checked /><span>All 16 peers</span></label>
+              <button id="pad-clear-pins" class="btn btn-xs" type="button">Clear pinned</button>
+            </div>
+          </div>
+          <div id="pad-hover-readout" class="hover-readout">Hover over the curve to inspect exact input → output / MIDI velocity values.</div>
+          <div id="pad-detail-chart" class="chart-host"></div>
+          <div id="pad-pin-legend" class="pin-legend"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Pad Curve Metrics (P0–P4)</h2>
+            <span id="pad-offset-badge" class="muted"></span>
+          </div>
+          <div id="pad-anchor-table" class="table-wrap"></div>
+          <div class="card-subhead">
+            <h3>All 16 Pads Anchor Distribution</h3>
+            <span class="muted">Click a dot to select that pad</span>
+          </div>
+          <div id="pad-dist-chart" class="chart-host"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 37 KEYS -->
+    <section id="panel-keys" class="tab-panel" hidden>
+      <article class="card">
+        <div class="card-head">
+          <h2>37-Key Bed (C3–C6)</h2>
+          <div class="chart-controls">
+            <label class="select-label">
+              <span>Color by</span>
+              <select id="key-heatmap-mode" class="select select-sm">
+                <option value="outlier">Outliers</option>
+                <option value="dev-default">Max Δ vs Default</option>
+                <option value="dev-median">Max Δ vs Median</option>
+                <option value="p0">P0 Threshold</option>
+                <option value="p4">P4 Fast-Strike</option>
+              </select>
+            </label>
+            <span class="muted">Click to inspect · Shift+Click to pin</span>
+          </div>
+        </div>
+        <div id="piano-wrap" class="piano-wrap"></div>
+      </article>
+
+      <div class="detail-split">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 id="key-detail-title">C3 (K1)</h2>
+              <div id="key-detail-sub" class="muted"></div>
+            </div>
+            <div class="chart-controls">
+              <label class="check-inline"><input id="key-show-default" type="checkbox" checked /><span>Stock default</span></label>
+              <label class="select-label">
+                <span>Peers</span>
+                <select id="key-peer-scope" class="select select-sm">
+                  <option value="all">All 37</option>
+                  <option value="white">White (22)</option>
+                  <option value="black">Black (15)</option>
+                  <option value="none">None</option>
+                </select>
+              </label>
+              <label class="check-inline"><input id="key-show-wb-mean" type="checkbox" /><span>White vs Black mean</span></label>
+              <button id="key-clear-pins" class="btn btn-xs" type="button">Clear pinned</button>
+            </div>
+          </div>
+          <div id="key-hover-readout" class="hover-readout">Hover over the curve to inspect input x, contact time Δt (ms), and MIDI velocity.</div>
+          <div id="key-detail-chart" class="chart-host"></div>
+          <div id="key-pin-legend" class="pin-legend"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Key Curve Metrics (P0–P4)</h2>
+            <span id="key-offset-badge" class="muted"></span>
+          </div>
+          <div id="key-anchor-table" class="table-wrap"></div>
+          <div class="card-subhead">
+            <h3>All 37 Keys Anchor Distribution</h3>
+            <span class="muted">Click a dot to select that key</span>
+          </div>
+          <div id="key-dist-chart" class="chart-host"></div>
+        </article>
+      </div>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>All 37 Keys Curve Grid</h2>
+          <div class="pill-group" id="key-grid-filters">
+            <button class="pill active" data-filter="all" type="button">All (37)</button>
+            <button class="pill" data-filter="white" type="button">White (22)</button>
+            <button class="pill" data-filter="black" type="button">Black (15)</button>
+            <button class="pill" data-filter="outlier" type="button">Outliers</button>
+          </div>
+        </div>
+        <div id="keys-mini-grid" class="keys-mini-grid"></div>
+      </article>
+    </section>
+
+    <!-- PEDAL -->
+    <section id="panel-pedal" class="tab-panel" hidden>
+      <div class="detail-split">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Sustain / Expression Pedal Curve</h2>
+              <div class="muted">Offset <code>0xC121A–0xC1223</code> · Stock default <code>{20, 850, 920, 980, 1010}</code></div>
+            </div>
+            <label class="check-inline"><input id="pedal-show-default" type="checkbox" checked /><span>Stock default</span></label>
+          </div>
+          <div id="pedal-hover-readout" class="hover-readout">Hover over the curve or drag the ADC test slider to evaluate pedal output and CC64 state.</div>
+          <div id="pedal-detail-chart" class="chart-host"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Pedal Metrics &amp; Live ADC Probe</h2>
+          </div>
+          <div class="probe-box">
+            <label for="pedal-adc-slider">Raw Pedal ADC: <strong id="pedal-adc-val">512</strong> → Curve input <code>1023 - adc = <span id="pedal-inv-val">511</span></code></label>
+            <input id="pedal-adc-slider" type="range" min="0" max="1023" value="512" />
+            <div id="pedal-probe-result" class="probe-stats"></div>
+          </div>
+          <div id="pedal-anchor-table" class="table-wrap"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- RAW INSPECTOR -->
+    <section id="panel-raw" class="tab-panel" hidden>
+      <div class="detail-split">
+        <article class="card">
+          <div class="card-head">
+            <h2>USRTRIM Struct Map (<code>0xC1000</code>)</h2>
+            <span id="raw-marker-badge" class="badge"></span>
+          </div>
+          <div id="raw-struct-table" class="table-wrap"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Hex &amp; ASCII Dump</h2>
+            <label class="check-inline"><input id="raw-full-sector" type="checkbox" /><span>Show full 4 KiB sector (up to 0xC1FFF)</span></label>
+          </div>
+          <pre id="raw-hex-dump" class="hex-dump"></pre>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
